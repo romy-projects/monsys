@@ -9,6 +9,8 @@ class UserResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
+        $cmtRole = $this->cmtRole();
+
         return [
             'id' => $this->id,
             'name' => $this->name,
@@ -17,6 +19,14 @@ class UserResource extends JsonResource
             'phone' => $this->phone,
             'status' => $this->status,
             'branch_id' => $this->branch_id,
+            'cmt' => [
+                'enabled' => $cmtRole !== null,
+                'role' => $cmtRole === null ? null : [
+                    'name' => $cmtRole->name,
+                    'label' => $cmtRole->label,
+                ],
+                'permissions' => $this->cmtPermissionKeys(),
+            ],
             'branch' => $this->whenLoaded('branch', fn () => [
                 'id' => $this->branch->id,
                 'name' => $this->branch->name,

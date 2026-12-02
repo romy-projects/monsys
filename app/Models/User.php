@@ -280,6 +280,64 @@ class User extends Authenticatable implements FilamentUser
         return $this->belongsToMany(Branch::class, 'user_branch');
     }
 
+    public function cmtRoles(): BelongsToMany
+    {
+        return $this->belongsToMany(CmtRole::class, 'cmt_role_user');
+    }
+
+    public function cmtRole(): ?CmtRole
+    {
+        if ($this->status !== 'active') {
+            return null;
+        }
+
+        $this->unsetRelation('cmtRoles');
+        $this->load('cmtRoles.permissions');
+
+        return $this->cmtRoles
+            ->where('is_active', true)
+            ->sortByDesc(fn (CmtRole $role) => $role->name === 'cmt_super_admin')
+            ->first();
+    }
+
+    public function hasCmtPermission(string $permissionKey): bool
+    {
+        $role = $this->cmtRole();
+
+        return $role !== null
+            && ($role->name === 'cmt_super_admin'
+                || $role->permissions->contains('key', $permissionKey));
+    }
+
+    public function isCmtSuperAdmin(): bool
+    {
+        return $this->cmtRole()?->name === 'cmt_super_admin';
+    }
+
+    public function cmtPermissionKeys(): array
+    {
+        $role = $this->cmtRole();
+
+        if ($role === null) {
+            return [];
+        }
+
+        if ($role->name === 'cmt_super_admin') {
+            return Permission::query()
+                ->where('key', 'like', 'cmt.%')
+                ->orderBy('key')
+                ->pluck('key')
+                ->all();
+        }
+
+        return $role->permissions
+            ->filter(fn (Permission $permission) => str_starts_with($permission->key, 'cmt.'))
+            ->pluck('key')
+            ->sort()
+            ->values()
+            ->all();
+    }
+
     public function hasPermission(string $permissionKey): bool
     {
         if ($this->status !== 'active') {
@@ -306,7 +364,8 @@ class User extends Authenticatable implements FilamentUser
             return false;
         }
 
-        $this->loadMissing('accessRole');
+        $this->unsetRelation('accessRole');
+        $this->load('accessRole');
         $role = $this->accessRole;
 
         if ($role === null || ! $role->is_active) {

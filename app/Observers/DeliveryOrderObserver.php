@@ -2,6 +2,7 @@
 
 namespace App\Observers;
 
+use App\Models\CmtPanelxLink;
 use App\Models\CylinderCirculation;
 use App\Models\DeliveryOrder;
 use App\Models\StockItem;
@@ -124,6 +125,15 @@ class DeliveryOrderObserver
     private function handleDelivered(DeliveryOrder $do): void
     {
         if ($do->document_type === 'po') {
+            $cmtLinked = CmtPanelxLink::query()
+                ->where('target_type', 'purchase_order')
+                ->where('target_id', $do->id)
+                ->exists();
+            if ($cmtLinked) {
+                // CMT is authoritative for physical cylinder quantities. This PO
+                // remains a commercial/financial reference only.
+                return;
+            }
             $this->handlePurchaseOrderReceipt($do);
         } else {
             if ($do->document_type === 'lo') {

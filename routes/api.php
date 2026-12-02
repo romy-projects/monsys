@@ -2,6 +2,14 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BranchPricingController;
+use App\Http\Controllers\Api\CmtAccessController;
+use App\Http\Controllers\Api\CmtAttachmentController;
+use App\Http\Controllers\Api\CmtDocumentReferenceController;
+use App\Http\Controllers\Api\CmtExchangeController;
+use App\Http\Controllers\Api\CmtMasterDataController;
+use App\Http\Controllers\Api\CmtMovementController;
+use App\Http\Controllers\Api\CmtOperationsController;
+use App\Http\Controllers\Api\CmtReportController;
 use App\Http\Controllers\Api\CostController;
 use App\Http\Controllers\Api\CylinderCirculationController;
 use App\Http\Controllers\Api\DashboardController;
@@ -137,6 +145,35 @@ Route::group([], function () {
         Route::post('users', [MasterDataController::class, 'storeUser']);
         Route::put('users/{user}', [MasterDataController::class, 'updateUser']);
         Route::delete('users/{user}', [MasterDataController::class, 'destroyUser']);
+        Route::put('users/{user}/cmt-role', [CmtAccessController::class, 'updateRole']);
+
+        // Cylinder Movement Tracking
+        Route::get('cylinder-movement/cylinder-types', [CmtMasterDataController::class, 'cylinderTypes']);
+        Route::get('cylinder-movement/locations', [CmtMasterDataController::class, 'locations']);
+        Route::get('cylinder-movement/carriers', [CmtMasterDataController::class, 'carriers']);
+        Route::get('cylinder-movement/document-references', [CmtDocumentReferenceController::class, 'lookup']);
+        Route::post('cylinder-movement/document-references', [CmtDocumentReferenceController::class, 'store']);
+        Route::get('cylinder-movement/attachments', [CmtAttachmentController::class, 'index']);
+        Route::post('cylinder-movement/attachments', [CmtAttachmentController::class, 'upload']);
+        Route::get('cylinder-movement/attachments/{attachment}/download', [CmtAttachmentController::class, 'download']);
+        Route::get('cylinder-movement/panelx-references', [CmtDocumentReferenceController::class, 'panelxReferences']);
+        Route::get('cylinder-movement/panelx-prefill', [CmtDocumentReferenceController::class, 'panelxPrefill']);
+        Route::post('cylinder-movement/purchases', [CmtMovementController::class, 'purchaseReceipt']);
+        Route::post('cylinder-movement/deployments', [CmtMovementController::class, 'deployment']);
+        Route::post('cylinder-movement/exchange-cycles/empty-returns', [CmtExchangeController::class, 'emptyReturn']);
+        Route::post('cylinder-movement/exchange-cycles/full-dispatches', [CmtExchangeController::class, 'dispatchFulls']);
+        Route::post('cylinder-movement/shipments', [CmtOperationsController::class, 'createShipment']);
+        Route::post('cylinder-movement/shipments/{shipment}/transition', [CmtOperationsController::class, 'transitionShipment']);
+        Route::post('cylinder-movement/transfers', [CmtOperationsController::class, 'transfer']);
+        Route::get('cylinder-movement/discrepancies', [CmtOperationsController::class, 'discrepancies']);
+        Route::post('cylinder-movement/discrepancies/{discrepancy}/resolve', [CmtOperationsController::class, 'resolveDiscrepancy']);
+        Route::post('cylinder-movement/physical-counts', [CmtOperationsController::class, 'recordCount']);
+        Route::post('cylinder-movement/panelx-links', [CmtOperationsController::class, 'linkPanelx']);
+        Route::get('cylinder-movement/balances', [CmtReportController::class, 'balances']);
+        Route::get('cylinder-movement/float', [CmtReportController::class, 'float']);
+        Route::get('cylinder-movement/exchange-gaps', [CmtReportController::class, 'exchangeGaps']);
+        Route::get('cylinder-movement/unsourced-stock', [CmtReportController::class, 'unsourcedStock']);
+        Route::get('cylinder-movement/overdue-shipments', [CmtReportController::class, 'overdueShipments']);
 
         // Reports
         Route::get('reports/profit-loss', [ReportController::class, 'profitLoss']);
@@ -147,7 +184,7 @@ Route::group([], function () {
         Route::get('reports/stock-audit', [ReportController::class, 'stockAudit']);
         Route::get('reports/hpp', [ReportController::class, 'hpp']);
         Route::get('reports/receivables-aging', [ReportController::class, 'receivablesAging']);
-Route::get('reports/trial-balance', [ReportController::class, 'trialBalance']);
+        Route::get('reports/trial-balance', [ReportController::class, 'trialBalance']);
 
         // Scanner
         Route::post('scan', [ScanController::class, 'scan']);
