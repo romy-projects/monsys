@@ -165,6 +165,9 @@ Route::group([], function () {
         Route::post('cylinder-movement/shipments', [CmtOperationsController::class, 'createShipment']);
         Route::post('cylinder-movement/shipments/{shipment}/transition', [CmtOperationsController::class, 'transitionShipment']);
         Route::post('cylinder-movement/transfers', [CmtOperationsController::class, 'transfer']);
+        Route::get('cylinder-movement/movements', [CmtOperationsController::class, 'movements']);
+        Route::get('cylinder-movement/shipments', [CmtOperationsController::class, 'shipments']);
+        Route::get('cylinder-movement/audit', [CmtOperationsController::class, 'audit']);
         Route::get('cylinder-movement/discrepancies', [CmtOperationsController::class, 'discrepancies']);
         Route::post('cylinder-movement/discrepancies/{discrepancy}/resolve', [CmtOperationsController::class, 'resolveDiscrepancy']);
         Route::post('cylinder-movement/physical-counts', [CmtOperationsController::class, 'recordCount']);

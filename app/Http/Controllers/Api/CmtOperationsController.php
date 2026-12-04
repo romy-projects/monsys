@@ -7,6 +7,7 @@ use App\Http\Traits\ApiResponse;
 use App\Models\CmtCylinderType;
 use App\Models\CmtDiscrepancy;
 use App\Models\CmtDiscrepancyResolution;
+use App\Models\AuditLog;
 use App\Models\CmtLocation;
 use App\Models\CmtMovementEvent;
 use App\Models\CmtMovementLine;
@@ -25,6 +26,189 @@ use Illuminate\Validation\ValidationException;
 class CmtOperationsController extends Controller
 {
     use ApiResponse;
+
+    /** Paginated CMT event history; access remains branch-scoped. */
+    public function movements(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user->hasCmtPermission('cmt.movements.view')) {
+            return $this->forbidden();
+        }
+        $data = $request->validate([
+            'branch_id' => ['nullable', 'integer', 'exists:branches,id'],
+            'event_type' => ['nullable', 'string', 'max:100'],
+            'from' => ['nullable', 'date'],
+            'until' => ['nullable', 'date', 'after_or_equal:from'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+        if (! empty($data['branch_id']) && ! $user->canAccessBranch((int) $data['branch_id'])) {
+            return $this->forbidden();
+        }
+
+        $query = CmtMovementEvent::query()->with(['lines.cylinderType', 'documentReference', 'actor']);
+        if (! $user->canAccessAllBranches()) {
+            $branchIds = $user->accessibleBranchIds();
+            $query->where(function ($scope) use ($branchIds): void {
+                $scope->whereNull('branch_id');
+                if ($branchIds !== []) {
+                    $scope->orWhereIn('branch_id', $branchIds);
+                }
+            });
+        }
+        if (! empty($data['branch_id'])) $query->where('branch_id', $data['branch_id']);
+        if (! empty($data['event_type'])) $query->where('event_type', $data['event_type']);
+        if (! empty($data['from'])) $query->whereDate('event_date', '>=', $data['from']);
+        if (! empty($data['until'])) $query->whereDate('event_date', '<=', $data['until']);
+
+        $events = $query->latest('event_date')->latest('id')->paginate((int) ($data['per_page'] ?? 30));
+        $events->getCollection()->transform(fn (CmtMovementEvent $event) => [
+            'id' => $event->id,
+            'event_key' => $event->event_key,
+            'event_type' => $event->event_type,
+            'event_date' => $event->event_date?->toDateString(),
+            'entry_timestamp' => $event->entry_timestamp?->toDateTimeString(),
+            'branch_id' => $event->branch_id,
+            'source_location_id' => $event->source_location_id,
+            'destination_location_id' => $event->destination_location_id,
+            'document_reference' => $event->documentReference ? [
+                'id' => $event->documentReference->id,
+                'document_id' => $event->documentReference->display_document_id,
+            ] : null,
+            'reason' => $event->reason,
+            'warning' => $event->warning,
+            'actor' => $event->actor?->name,
+            'lines' => $event->lines->map(fn (CmtMovementLine $line) => [
+                'cylinder_type_id' => $line->cylinder_type_id,
+                'cylinder_type' => $line->cylinderType?->code,
+                'status' => $line->status,
+                'condition_subtype' => $line->condition_subtype,
+                'quantity' => $line->quantity,
+            ])->values(),
+        ]);
+
+        return $this->success($events);
+    }
+
+    /** Paginated shipments with append-only stage history. */
+    public function shipments(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user->hasCmtPermission('cmt.shipments.transition')) {
+            return $this->forbidden();
+        }
+        $data = $request->validate([
+            'branch_id' => ['nullable', 'integer', 'exists:branches,id'],
+            'stage' => ['nullable', 'in:draft,dispatched,arrived,closed,cancelled'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+        if (! empty($data['branch_id']) && ! $user->canAccessBranch((int) $data['branch_id'])) {
+            return $this->forbidden();
+        }
+
+        $query = CmtShipment::query()->with([
+            'movementEvent.lines.cylinderType',
+            'movementEvent.documentReference',
+            'movementEvent.actor',
+            'stages',
+        ]);
+        if (! $user->canAccessAllBranches()) {
+            $branchIds = $user->accessibleBranchIds();
+            $query->whereHas('movementEvent', function ($scope) use ($branchIds): void {
+                $scope->whereNull('branch_id');
+                if ($branchIds !== []) $scope->orWhereIn('branch_id', $branchIds);
+            });
+        }
+        if (! empty($data['branch_id'])) {
+            $query->whereHas('movementEvent', fn ($event) => $event->where('branch_id', $data['branch_id']));
+        }
+        if (! empty($data['stage'])) $query->where('stage', $data['stage']);
+
+        $shipments = $query->latest('id')->paginate((int) ($data['per_page'] ?? 30));
+        $shipments->getCollection()->transform(function (CmtShipment $shipment): array {
+            $event = $shipment->movementEvent;
+            return [
+                'id' => $shipment->id,
+                'stage' => $shipment->stage,
+                'branch_id' => $event?->branch_id,
+                'event' => $event ? [
+                    'id' => $event->id,
+                    'event_date' => $event->event_date?->toDateString(),
+                    'entry_timestamp' => $event->entry_timestamp?->toDateTimeString(),
+                    'document_reference' => $event->documentReference?->display_document_id,
+                    'lines' => $event->lines->map(fn (CmtMovementLine $line) => [
+                        'cylinder_type_id' => $line->cylinder_type_id,
+                        'cylinder_type' => $line->cylinderType?->code,
+                        'quantity' => $line->quantity,
+                        'status' => $line->status,
+                    ])->values(),
+                ] : null,
+                'stages' => $shipment->stages->sortBy('id')->values()->map(fn (CmtShipmentStage $stage) => [
+                    'id' => $stage->id,
+                    'stage' => $stage->stage,
+                    'event_timestamp' => $stage->event_timestamp?->toDateTimeString(),
+                    'created_by' => $stage->created_by,
+                    'reason' => $stage->reason,
+                    'corrects_stage_id' => $stage->corrects_stage_id,
+                ]),
+            ];
+        });
+
+        return $this->success($shipments);
+    }
+
+    /** CMT-only append-only audit trail, branch scoped for movement subjects. */
+    public function audit(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if (! $user->hasCmtPermission('cmt.audit.view')) {
+            return $this->forbidden();
+        }
+        $data = $request->validate([
+            'branch_id' => ['nullable', 'integer', 'exists:branches,id'],
+            'event' => ['nullable', 'string', 'max:150'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+        ]);
+        if (! empty($data['branch_id']) && ! $user->canAccessBranch((int) $data['branch_id'])) {
+            return $this->forbidden();
+        }
+
+        $movementType = (new CmtMovementEvent())->getMorphClass();
+        $query = AuditLog::query()->with(['user', 'impersonator'])
+            ->where('event', 'like', 'cmt.%');
+        if (! $user->canAccessAllBranches()) {
+            $branchIds = $user->accessibleBranchIds();
+            $visibleEventIds = CmtMovementEvent::query()
+                ->where(function ($scope) use ($branchIds): void {
+                    $scope->whereNull('branch_id');
+                    if ($branchIds !== []) $scope->orWhereIn('branch_id', $branchIds);
+                })->select('id');
+            // The current audit schema does not carry a branch_id for every
+            // CMT subject type. Until those relations are resolvable here,
+            // branch-scoped readers only see logs attached to visible movement
+            // events; global CMT super-admins may see all CMT audit records.
+            $query->where('subject_type', $movementType)
+                ->whereIn('subject_id', $visibleEventIds);
+        }
+        if (! empty($data['branch_id'])) {
+            $eventIds = CmtMovementEvent::query()->where('branch_id', $data['branch_id'])->select('id');
+            $query->where('subject_type', $movementType)->whereIn('subject_id', $eventIds);
+        }
+        if (! empty($data['event'])) $query->where('event', $data['event']);
+
+        $logs = $query->latest('id')->paginate((int) ($data['per_page'] ?? 50));
+        $logs->getCollection()->transform(fn (AuditLog $log) => [
+            'id' => $log->id,
+            'event' => $log->event,
+            'description' => $log->description,
+            'actor' => $log->actor_name,
+            'subject_type' => $log->subject_type,
+            'subject_id' => $log->subject_id,
+            'properties' => $log->properties,
+            'created_at' => $log->created_at?->toDateTimeString(),
+        ]);
+
+        return $this->success($logs);
+    }
 
     public function createShipment(Request $request): JsonResponse
     {
@@ -264,7 +448,8 @@ class CmtOperationsController extends Controller
             'movement_event_id' => ['nullable', 'integer', 'exists:cmt_movement_events,id'],
         ]);
 
-        $remaining = (int) (($discrepancy->reported_quantity ?? $discrepancy->expected_quantity ?? 0) - $discrepancy->resolved_quantity);
+        $target = abs((int) ($discrepancy->reported_quantity ?? 0) - (int) ($discrepancy->expected_quantity ?? 0));
+        $remaining = max(0, $target - (int) $discrepancy->resolved_quantity);
         if ($data['resolved_quantity'] > max(0, $remaining)) {
             throw ValidationException::withMessages([
                 'resolved_quantity' => ['The resolution exceeds the remaining discrepancy quantity.'],
@@ -279,8 +464,8 @@ class CmtOperationsController extends Controller
                 'reason' => $data['reason'],
                 'created_by' => $user->id,
             ]);
-            $resolved = $discrepancy->resolved_quantity + $data['resolved_quantity'];
-            $target = (int) ($discrepancy->reported_quantity ?? $discrepancy->expected_quantity ?? 0);
+            $resolved = (int) $discrepancy->resolved_quantity + (int) $data['resolved_quantity'];
+            $target = abs((int) ($discrepancy->reported_quantity ?? 0) - (int) ($discrepancy->expected_quantity ?? 0));
             $discrepancy->update([
                 'resolved_quantity' => $resolved,
                 'status' => $resolved >= $target ? 'resolved' : 'partially_resolved',
