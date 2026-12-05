@@ -22,6 +22,7 @@ use App\Models\Transportir;
 use App\Models\TransportirRate;
 use App\Models\User;
 use App\Models\Vehicle;
+use App\Observers\BranchObserver;
 use App\Observers\DeliveryOrderObserver;
 use App\Observers\LpgPriceObserver;
 use App\Observers\StockItemObserver;
@@ -115,6 +116,7 @@ class AppServiceProvider extends ServiceProvider
         });
 
         StockItem::observe(StockItemObserver::class);
+        Branch::observe(BranchObserver::class);
         DeliveryOrder::observe(DeliveryOrderObserver::class);
         LpgPrice::observe(LpgPriceObserver::class);
 

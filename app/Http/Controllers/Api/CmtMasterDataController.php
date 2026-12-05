@@ -32,19 +32,16 @@ class CmtMasterDataController extends Controller
             return $this->forbidden();
         }
 
-        $query = CmtLocation::query()->with('branch')->where('is_active', true);
-
-        if (! $user->canAccessAllBranches()) {
-            $branchIds = $user->accessibleBranchIds();
-            $query->where(function ($q) use ($branchIds): void {
-                $q->whereNull('branch_id')->where('kind', '!=', 'branch');
-                if ($branchIds !== []) {
-                    $q->orWhereIn('branch_id', $branchIds);
-                }
-            });
-        }
-
-        return $this->success($query->orderBy('name')->get());
+        // A CMT admin records SUM-owned cylinder movements across branches.
+        // Location reference data therefore spans branches; movement endpoints
+        // continue to enforce the user's branch scope when a write is submitted.
+        return $this->success(
+            CmtLocation::query()
+                ->with('branch')
+                ->where('is_active', true)
+                ->orderBy('name')
+                ->get()
+        );
     }
 
     public function carriers(Request $request): JsonResponse
